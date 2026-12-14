@@ -121,7 +121,7 @@ class DataStore {
         this.state.currentUser.name = 'Arthur Pendelton (Patient)';
         this.state.currentUser.title = 'Patient Portal User';
       } else if (role === 'doctor') {
-        this.state.currentUser.name = 'Dr. Olivia Birgen';
+        this.state.currentUser.name = 'Dr. Thiaw Henry';
         this.state.currentUser.title = 'General Practitioner';
       } else if (role === 'chemist') {
         this.state.currentUser.name = 'Chemist Damon Sims';
@@ -242,9 +242,9 @@ class DataStore {
     for (const item of rx.items) {
       const med = this.state.medicines.find(m => m.id === item.medicineId || m.name === item.medicineName);
       if (med && med.stock < item.quantity) {
-        return { 
-          success: false, 
-          message: `Insufficient stock for ${item.medicineName}. Available: ${med.stock}, Required: ${item.quantity}` 
+        return {
+          success: false,
+          message: `Insufficient stock for ${item.medicineName}. Available: ${med.stock}, Required: ${item.quantity}`
         };
       }
     }
@@ -297,8 +297,8 @@ class DataStore {
     this.state.sales.unshift(newSale);
     this.saveState();
 
-    return { 
-      success: true, 
+    return {
+      success: true,
       message: `Prescription ${rx.id} dispensed successfully! Stock updated and sale recorded.`,
       sale: newSale
     };
