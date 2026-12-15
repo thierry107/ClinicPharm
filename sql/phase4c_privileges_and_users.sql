@@ -1,132 +1,56 @@
--- ==============================================================================
--- Curis Health (ClinicPharm) - Phase 4C Table Privileges & Signed User Sync
--- ==============================================================================
--- Synced from live Supabase project (nuefkifyybqvbmurbjwe).
--- Covers:
---   1. Table & view privileges (revoke anon DML, grant authenticated DML + RLS)
---   2. Unique profile_id constraints on public.patients and public.staff
---   3. Updated handle_new_user() trigger function (auto-creates profile + patient)
---   4. Profile-to-patient/staff sync triggers (sync_profile_details, sync_staff_on_role_change)
--- ==============================================================================
+-- =============================================================================
+-- PHASE 2C: TABLE PRIVILEGES FOR SIGNED-IN USERS (safe to re-run)
+-- Project: Curis Health / ClinicPharm
+--
+-- Problem this fixes: after login the browser got "permission denied for table
+-- profiles" (HTTP 403), so the app could not read the user's role and fell back
+-- to the patient view. Row-level security (RLS) filters ROWS only after the
+-- database role is allowed to use the table at all. That basic GRANT was missing.
+--
+-- What this does:
+--   1. Removes TRUNCATE, REFERENCES and TRIGGER, which the audit found were
+--      granted to anon and authenticated. Row-level security does not guard these.
+--   2. Grants SELECT, INSERT, UPDATE and DELETE to signed-in users only.
+--
+-- Signed-out visitors still have no access. Signed-in users are still limited
+-- by the RLS policies. Direct writes to sales, sale_items and prescriptions are
+-- NOT fixed here; that is a separate Phase 4 change.
+-- Tables created later need their own GRANT.
+-- =============================================================================
 
--- ------------------------------------------------------------------------------
--- 1. TABLE & VIEW PRIVILEGES
--- ------------------------------------------------------------------------------
--- Revoke direct DML privileges from anon on all public tables.
--- Authenticated users retain DML privileges, enforced by Phase 4B RLS policies.
+-- 1. Remove the broad privileges
+REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
 
-REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM anon;
+-- 2. Signed-in users: schema access and the four normal operations
+GRANT USAGE ON SCHEMA public TO authenticated;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  public.profiles,
+  public.patients,
+  public.staff,
+  public.categories,
+  public.suppliers,
+  public.medicines,
+  public.inventory_batches,
+  public.appointments,
+  public.consultations,
+  public.prescriptions,
+  public.prescription_items,
+  public.orders,
+  public.order_items,
+  public.sales,
+  public.sale_items
+TO authenticated;
 
--- Ensure medicine_stock view is readable by authenticated users only (security_invoker = true)
+-- 3. Stock view: read-only for signed-in users
 REVOKE ALL ON public.medicine_stock FROM anon;
 GRANT SELECT ON public.medicine_stock TO authenticated;
 
-
--- ------------------------------------------------------------------------------
--- 2. UNIQUE PROFILE LINK CONSTRAINTS
--- ------------------------------------------------------------------------------
--- Required for ON CONFLICT (profile_id) DO NOTHING in user sync triggers.
-
-CREATE UNIQUE INDEX IF NOT EXISTS patients_profile_id_key
-  ON public.patients USING btree (profile_id);
-
-CREATE UNIQUE INDEX IF NOT EXISTS staff_profile_id_key
-  ON public.staff USING btree (profile_id);
-
-
--- ------------------------------------------------------------------------------
--- 3. SIGNED USER PROVISIONING (auth.users -> public.profiles + public.patients)
--- ------------------------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-DECLARE
-  v_name text := coalesce(nullif(btrim(new.raw_user_meta_data->>'full_name'), ''),
-                          new.email, 'Curis User');
-BEGIN
-  INSERT INTO public.profiles (id, full_name, email, role)
-  VALUES (new.id, v_name, new.email, 'patient')
-  ON CONFLICT (id) DO NOTHING;
-
-  INSERT INTO public.patients (profile_id, full_name)
-  VALUES (new.id, v_name)
-  ON CONFLICT (profile_id) DO NOTHING;
-
-  RETURN new;
-END;
-$$;
-
-REVOKE EXECUTE ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
-
-DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
-CREATE TRIGGER on_auth_user_created
-  AFTER INSERT ON auth.users
-  FOR EACH ROW
-  EXECUTE FUNCTION public.handle_new_user();
-
-
--- ------------------------------------------------------------------------------
--- 4. PROFILE DETAILS & ROLE CHANGE SYNC TRIGGERS
--- ------------------------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.sync_profile_details()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-BEGIN
-  UPDATE public.patients
-     SET full_name = new.full_name,
-         phone     = coalesce(new.phone, phone)
-   WHERE profile_id = new.id;
-
-  UPDATE public.staff
-     SET full_name = new.full_name
-   WHERE profile_id = new.id;
-
-  RETURN new;
-END;
-$$;
-
-REVOKE EXECUTE ON FUNCTION public.sync_profile_details() FROM PUBLIC, anon, authenticated;
-
-DROP TRIGGER IF EXISTS trg_sync_profile_details ON public.profiles;
-CREATE TRIGGER trg_sync_profile_details
-  AFTER UPDATE OF full_name, phone ON public.profiles
-  FOR EACH ROW
-  WHEN ((old.full_name IS DISTINCT FROM new.full_name) OR (old.phone IS DISTINCT FROM new.phone))
-  EXECUTE FUNCTION public.sync_profile_details();
-
-
-CREATE OR REPLACE FUNCTION public.sync_staff_on_role_change()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-BEGIN
-  IF new.role IN ('doctor', 'chemist') THEN
-    INSERT INTO public.staff (profile_id, full_name)
-    VALUES (new.id, new.full_name)
-    ON CONFLICT (profile_id) DO NOTHING;
-  END IF;
-
-  RETURN new;
-END;
-$$;
-
-REVOKE EXECUTE ON FUNCTION public.sync_staff_on_role_change() FROM PUBLIC, anon, authenticated;
-
-DROP TRIGGER IF EXISTS trg_sync_staff_on_role_change ON public.profiles;
-CREATE TRIGGER trg_sync_staff_on_role_change
-  AFTER UPDATE OF role ON public.profiles
-  FOR EACH ROW
-  WHEN (old.role IS DISTINCT FROM new.role)
-  EXECUTE FUNCTION public.sync_staff_on_role_change();
+-- Check (run separately):
+--   select table_name, string_agg(privilege_type, ', ' order by privilege_type) as privileges
+--   from information_schema.role_table_grants
+--   where table_schema = 'public' and grantee = 'authenticated'
+--   group by table_name order by table_name;
+-- Expect each table to show DELETE, INSERT, SELECT, UPDATE only.
+-- No TRUNCATE, REFERENCES or TRIGGER should appear.
