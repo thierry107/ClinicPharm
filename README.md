@@ -13,10 +13,12 @@ use [Supabase](https://supabase.com).
 |---|---|
 | Login, registration, sessions (Supabase Auth) | Working |
 | Role-based navigation | Working (role is read from `profiles.role`) |
-| Patients, appointments, prescriptions, inventory, POS | **Demo data only** (browser `localStorage`) |
-| Row-level security SQL | In `sql/`; check the header of each file for whether it is applied |
+| Inventory (medicines, batches, restock, suppliers list) | **Live** for real accounts (Supabase) |
+| Point of Sale / sales history | **Live** for real accounts (sale, stock and totals handled by the database) |
+| Patients, appointments, consultations, prescriptions | Real accounts see a "not connected yet" notice; the Demo tab still works (browser `localStorage`) |
+| Row-level security SQL | Applied in Supabase (see `sql/`) |
 
-Data is not yet read from or written to Supabase tables. See the roadmap below.
+Demo accounts never touch the database. See the roadmap below for what is connected next.
 
 ## Run locally
 
@@ -54,9 +56,10 @@ index.html          App shell and landing page
 css/                Styles (style.css, responsive.css)
 js/ui.js            escapeHtml() and toast notifications
 js/auth.js          Supabase auth and session handling
-js/store.js         Data layer (currently localStorage + mock data)
+js/store.js         Data layer (demo: localStorage; real accounts: Supabase through js/api.js)
+js/api.js           Supabase reads/writes and mapping to the shapes the UI uses
 js/*.js             One module per feature
-sql/                Database security scripts
+sql/                Database scripts (phase 2A schema, 2B sale/stock functions, RLS policies)
 ```
 
 ## Security notes
@@ -72,7 +75,7 @@ sql/                Database security scripts
 0. Repository hygiene (README, .gitignore, pinned library version, schema export)
 1. Quick security fixes (role handling, HTML escaping, toasts)
 2. Database foundation (constraints, first admin, patient linking, stock functions)
-3. Connect `store.js` to Supabase table by table
+3. Connect `store.js` to Supabase table by table (inventory and POS done; patients, appointments, consultations, prescriptions next)
 4. Least-privilege policies and audit log
 5. Edit/delete, appointment changes, password reset, POS discount
 6. Admin user management and analytics charts

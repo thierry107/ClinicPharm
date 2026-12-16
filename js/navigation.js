@@ -125,11 +125,39 @@ export function setActiveTab(tabId) {
   renderActiveTab();
 }
 
+const NOT_CONNECTED_TABS = ['patients', 'appointments', 'prescriptions'];
+
+function renderNotConnected(container, tabId) {
+  const labels = { patients: 'Patients', appointments: 'Appointments', prescriptions: 'Prescriptions' };
+  container.innerHTML = `
+    <div class="view-header-bar">
+      <div>
+        <h2 style="font-size: 1.75rem; font-weight: 800;">${labels[tabId] || 'This section'}</h2>
+      </div>
+    </div>
+    <div class="table-card" style="padding: 2.5rem; text-align: center;">
+      <i class="fa-solid fa-plug-circle-xmark" style="font-size: 2rem; color: var(--amber); margin-bottom: 1rem;"></i>
+      <h3 style="font-size: 1.15rem; font-weight: 700; margin-bottom: 0.5rem;">Not connected to the database yet</h3>
+      <p style="color: var(--text-secondary); max-width: 440px; margin: 0 auto;">
+        This section is being connected to the live database in the next update.
+        Inventory and Point of Sale are already live. Use the Demo tab on the login screen to try the full demo.
+      </p>
+    </div>
+  `;
+}
+
 export function renderActiveTab() {
   const contentContainer = document.getElementById('saas-tab-content');
   if (!contentContainer) return;
 
   const role = store.getCurrentUser().role;
+
+  // Real accounts: these sections are not connected to the database yet.
+  // Show a notice instead of demo data or forms that would save to the browser only.
+  if (store.isRealAuth() && NOT_CONNECTED_TABS.includes(activeTab)) {
+    renderNotConnected(contentContainer, activeTab);
+    return;
+  }
 
   switch (activeTab) {
     case 'patients':

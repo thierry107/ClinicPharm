@@ -124,7 +124,9 @@ export function renderPosView(container, role) {
     updateCartUI();
   });
 
-  document.getElementById('btn-complete-pos')?.addEventListener('click', () => {
+  document.getElementById('btn-complete-pos')?.addEventListener('click', async (e) => {
+    const checkoutBtn = e.currentTarget;
+    if (checkoutBtn.disabled) return; // ignore double clicks (would create two sales)
     if (currentCart.length === 0) {
       showToast('Cart is empty! Add items first.', 'warning');
       return;
@@ -135,19 +137,26 @@ export function renderPosView(container, role) {
     const totalAmount = Math.round((subtotal + tax) * 100) / 100;
     const paymentMethod = document.getElementById('pos-payment-method').value;
 
-    const sale = store.addDirectSale({
-      patientName: selectedPatientName,
-      items: currentCart,
-      subtotal: subtotal,
-      discount: 0.00,
-      tax: tax,
-      totalAmount: totalAmount,
-      paymentMethod: paymentMethod
-    });
+    checkoutBtn.disabled = true;
+    try {
+      const sale = await store.addDirectSale({
+        patientName: selectedPatientName,
+        items: currentCart,
+        subtotal: subtotal,
+        discount: 0.00,
+        tax: tax,
+        totalAmount: totalAmount,
+        paymentMethod: paymentMethod
+      });
 
-    openReceiptModal(sale);
-    currentCart = [];
-    updateCartUI();
+      openReceiptModal(sale);
+      currentCart = [];
+      updateCartUI();
+    } catch (err) {
+      showToast(err.message || 'The sale could not be completed. Nothing was charged.', 'error');
+    } finally {
+      checkoutBtn.disabled = false;
+    }
   });
 
   bindMedCardListeners();

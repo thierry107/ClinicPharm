@@ -158,23 +158,34 @@ function bindModalForms() {
   // 5. Add Medicine Form
   const addMedForm = document.getElementById('form-add-medicine');
   if (addMedForm) {
-    addMedForm.addEventListener('submit', (e) => {
+    addMedForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const med = store.addMedicine({
-        name: document.getElementById('med-name').value,
-        category: document.getElementById('med-category').value,
-        sku: document.getElementById('med-sku').value || `MED-${Date.now().toString().slice(-4)}`,
-        stock: parseInt(document.getElementById('med-stock').value) || 50,
-        minReorderLevel: parseInt(document.getElementById('med-reorder').value) || 20,
-        unitPrice: parseFloat(document.getElementById('med-price').value) || 1.00,
-        costPrice: parseFloat(document.getElementById('med-cost').value) || 0.50,
-        supplier: document.getElementById('med-supplier').value,
-        description: document.getElementById('med-description').value || "Pharmaceutical medication"
-      });
+      const submitBtn = addMedForm.querySelector('button[type="submit"]');
+      if (submitBtn.disabled) return; // ignore double clicks
+      submitBtn.disabled = true;
+      try {
+        const stockValue = parseInt(document.getElementById('med-stock').value, 10);
+        const med = await store.addMedicine({
+          name: document.getElementById('med-name').value,
+          category: document.getElementById('med-category').value,
+          sku: document.getElementById('med-sku').value || `MED-${Date.now().toString().slice(-4)}`,
+          stock: Number.isNaN(stockValue) ? 50 : stockValue,
+          minReorderLevel: parseInt(document.getElementById('med-reorder').value, 10) || 20,
+          unitPrice: parseFloat(document.getElementById('med-price').value) || 1.00,
+          costPrice: parseFloat(document.getElementById('med-cost').value) || 0.50,
+          expiryDate: document.getElementById('med-expiry').value,
+          supplier: document.getElementById('med-supplier').value,
+          description: document.getElementById('med-description').value || "Pharmaceutical medication"
+        });
 
-      showToast(`Medicine ${med.name} added to inventory catalog!`, 'success');
-      closeAllModals();
-      addMedForm.reset();
+        showToast(`Medicine ${med.name} added to inventory catalog!`, 'success');
+        closeAllModals();
+        addMedForm.reset();
+      } catch (err) {
+        showToast(err.message || 'Could not save the medicine.', 'error');
+      } finally {
+        submitBtn.disabled = false;
+      }
     });
   }
 }

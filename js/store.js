@@ -5,6 +5,7 @@
  */
 
 import { INITIAL_DATA } from './mock-data.js';
+import * as api from './api.js';
 
 class DataStore {
   constructor() {
@@ -13,6 +14,16 @@ class DataStore {
     this.state = this.loadState();
     this.authenticatedUser = null;
     this.authMode = 'demo'; // 'demo' | 'real'
+
+    // Live (Supabase) data cache for real accounts. Reads stay synchronous so the
+    // view modules do not change; writes and refreshes are async.
+    // Sections not connected yet (patients, appointments, consultations,
+    // prescriptions, staff) return empty lists for real accounts instead of demo data.
+    this.live = this.emptyLiveState();
+  }
+
+  emptyLiveState() {
+    return { userId: null, loaded: false, loading: false, error: null, medicines: [], suppliers: [], sales: [] };
   }
 
   // Load from localStorage or fallback to initial mock seed
@@ -100,12 +111,58 @@ class DataStore {
     };
     this.authMode = 'real';
     this.notify();
+
+    // Load database data once per signed-in user (token refreshes call this again)
+    if (this.live.userId !== userData.id) {
+      this.live = { ...this.emptyLiveState(), userId: userData.id };
+      this.loadLiveData();
+    }
   }
 
   clearAuthenticatedUser() {
     this.authenticatedUser = null;
     this.authMode = 'demo';
+    this.live = this.emptyLiveState();
     this.notify();
+  }
+
+  // --- LIVE DATA (Supabase) ---
+  isLiveLoading() {
+    return this.isRealAuth() && this.live.loading;
+  }
+
+  getLiveError() {
+    return this.isRealAuth() ? this.live.error : null;
+  }
+
+  async loadLiveData() {
+    if (!this.isRealAuth()) return;
+    this.live.loading = true;
+    this.live.error = null;
+    this.notify();
+    try {
+      await this.refreshLive(['medicines', 'suppliers', 'sales'], { silent: true });
+    } catch (err) {
+      this.live.error = err.message || 'Could not load data from the database.';
+    } finally {
+      this.live.loading = false;
+      this.live.loaded = true;
+      this.notify();
+    }
+  }
+
+  /** Re-read parts of the live cache from the database, then re-render once. */
+  async refreshLive(parts = ['medicines', 'suppliers', 'sales'], { silent = false } = {}) {
+    if (!this.isRealAuth()) return;
+    const name = this.getCurrentUser().name;
+    const jobs = {
+      medicines: () => api.fetchMedicines(),
+      suppliers: () => api.fetchSuppliers(),
+      sales: () => api.fetchSales(name)
+    };
+    const results = await Promise.all(parts.map((p) => jobs[p]()));
+    parts.forEach((p, i) => { this.live[p] = results[i]; });
+    if (!silent) this.notify();
   }
 
   setCurrentRole(role) {
@@ -138,10 +195,12 @@ class DataStore {
 
   // --- PATIENTS SERVICE ---
   getPatients() {
+    if (this.isRealAuth()) return [];
     return this.state.patients || [];
   }
 
   getPatientById(id) {
+    if (this.isRealAuth()) return undefined;
     return this.state.patients.find(p => p.id === id);
   }
 
@@ -163,11 +222,13 @@ class DataStore {
 
   // --- STAFF SERVICE ---
   getStaff() {
+    if (this.isRealAuth()) return [];
     return this.state.staff || [];
   }
 
   // --- APPOINTMENTS SERVICE ---
   getAppointments() {
+    if (this.isRealAuth()) return [];
     return this.state.appointments || [];
   }
 
@@ -193,6 +254,7 @@ class DataStore {
 
   // --- CONSULTATIONS SERVICE ---
   getConsultations() {
+    if (this.isRealAuth()) return [];
     return this.state.consultations || [];
   }
 
@@ -216,6 +278,7 @@ class DataStore {
 
   // --- PRESCRIPTIONS & CLINIC-TO-CHEMIST WORKFLOW SERVICE ---
   getPrescriptions() {
+    if (this.isRealAuth()) return [];
     return this.state.prescriptions || [];
   }
 
@@ -306,10 +369,16 @@ class DataStore {
 
   // --- MEDICINES & INVENTORY SERVICE ---
   getMedicines() {
+    if (this.isRealAuth()) return this.live.medicines;
     return this.state.medicines || [];
   }
 
-  addMedicine(medicineData) {
+  async addMedicine(medicineData) {
+    if (this.isRealAuth()) {
+      const created = await api.createMedicine(medicineData, this.live.suppliers);
+      await this.refreshLive(['medicines']);
+      return created;
+    }
     const newId = `med-${10 + this.state.medicines.length + 1}`;
     const newMed = {
       id: newId,
@@ -325,7 +394,22 @@ class DataStore {
     return newMed;
   }
 
-  updateStock(medicineId, additionalQuantity) {
+  /**
+   * Add stock. Real accounts add a new batch, which needs an expiry date:
+   * batch = { expiryDate: 'YYYY-MM-DD', batchNo?: string, supplier?: string }
+   */
+  async updateStock(medicineId, additionalQuantity, batch = {}) {
+    if (this.isRealAuth()) {
+      await api.addBatch({
+        medicineId,
+        quantity: additionalQuantity,
+        expiryDate: batch.expiryDate,
+        batchNo: batch.batchNo,
+        supplierValue: batch.supplier
+      }, this.live.suppliers);
+      await this.refreshLive(['medicines']);
+      return;
+    }
     const med = this.state.medicines.find(m => m.id === medicineId);
     if (med) {
       med.stock += parseInt(additionalQuantity);
@@ -335,15 +419,28 @@ class DataStore {
 
   // --- SUPPLIERS SERVICE ---
   getSuppliers() {
+    if (this.isRealAuth()) return this.live.suppliers;
     return this.state.suppliers || [];
   }
 
   // --- POS / SALES SERVICE ---
   getSales() {
+    if (this.isRealAuth()) return this.live.sales;
     return this.state.sales || [];
   }
 
-  addDirectSale(saleData) {
+  async addDirectSale(saleData) {
+    if (this.isRealAuth()) {
+      // The database prices the items, deducts stock and calculates totals.
+      const sale = await api.completeSale({
+        items: saleData.items,
+        paymentMethodLabel: saleData.paymentMethod,
+        discount: saleData.discount || 0,
+        taxRate: 0.08
+      }, this.getCurrentUser().name);
+      await this.refreshLive(['medicines', 'sales']);
+      return sale;
+    }
     const saleId = `sal-${900 + this.state.sales.length + 1}`;
     const receiptNo = `REC-2026-${(this.state.sales.length + 901)}`;
     const newSale = {
