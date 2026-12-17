@@ -52,6 +52,7 @@ export function initNavigation() {
   // Bind Demo Role Switcher Bar buttons
   document.querySelectorAll('[data-role-switch]').forEach(btn => {
     btn.addEventListener('click', (e) => {
+      if (store.isRealAuth()) return; // database role is authoritative
       const role = e.currentTarget.getAttribute('data-role-switch');
       store.setCurrentRole(role);
       updateRoleUI();
@@ -87,6 +88,11 @@ export function updateRoleUI() {
     avatarEl.src = getAvatarUrl(user);
     avatarEl.alt = `${esc(user.name || 'User')} Profile Photo`;
   }
+
+  // Demo role switcher: only for demo accounts. A signed-in user's role comes
+  // from the database, so the switcher is hidden for real sessions.
+  const demoBar = document.querySelector('.demo-role-bar');
+  if (demoBar) demoBar.style.display = store.isRealAuth() ? 'none' : '';
 
   // Update Role Pills
   document.querySelectorAll('[data-role-switch]').forEach(pill => {
